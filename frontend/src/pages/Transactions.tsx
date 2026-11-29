@@ -19,7 +19,7 @@ interface AvailableLot {
   id: number | string;
   lote: string;
   quantidade: number;
-  medicamentos?: any;
+  medicamentos?: { ativo: boolean } | { ativo: boolean }[] | null;
 }
 
 interface HistoryItem {
@@ -52,6 +52,7 @@ const todayMinDate = () => new Date().toISOString().split("T")[0];
 
 function Transactions() {
   const { profile, triggerInventoryReload } = useAuth();
+  const idUbs = profile?.id_ubs;
   const location = useLocation();
   const preselectedMedId =
     (location.state as { preselectedMedId?: string } | null)
@@ -72,14 +73,12 @@ function Transactions() {
     tipo: "entrada",
     medicamento_id: preselectedMedId,
     quantidade: "",
-    lote: "", // Para entradas: string do lote; para saídas: ID do estoque
+    lote: "",
     data_vencimento: "",
   });
 
-  // Label do medicamento selecionado para exibição no formulário
   const [selectedMedLabel, setSelectedMedLabel] = useState("");
 
-  // ── Modal de busca de medicamento ──
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -90,6 +89,7 @@ function Transactions() {
   const filteredCatalog = catalog.filter((med) => {
     const term = searchQuery.trim().toLowerCase();
     if (!term) return true;
+
     return (
       med.nome.toLowerCase().includes(term) ||
       med.dosagem.toLowerCase().includes(term) ||
@@ -110,6 +110,9 @@ function Transactions() {
   };
 
   const selectMedication = (med: MedicationCatalogItem) => {
+    lotsRequestId.current += 1;
+    setAvailableLots([]);
+    setLoadingLots(false);
     setFormData((prev) => ({ ...prev, medicamento_id: med.id, lote: "" }));
     setSelectedMedLabel(`${med.nome} — ${med.dosagem}`);
     closeSearchModal();
@@ -135,13 +138,14 @@ function Transactions() {
 
       if (error) throw error;
 
-      const items = data ?? [];
+      const items = (data ?? []) as MedicationCatalogItem[];
       setCatalog(items);
 
       if (preselectedMedId) {
         const found = items.find(
           (medication) => String(medication.id) === String(preselectedMedId),
         );
+
         if (found) {
           setSelectedMedLabel(`${found.nome} — ${found.dosagem}`);
         }
@@ -153,7 +157,7 @@ function Transactions() {
   }, [preselectedMedId]);
 
   const loadHistory = useCallback(async () => {
-    if (!profile?.id_ubs) return;
+    if (!idUbs) return;
 
     try {
       const { data, error } = await supabase
@@ -161,7 +165,7 @@ function Transactions() {
         .select(
           "id, created_at, tipo, quantidade, destino_saida, nome_destino, documento_destino, telefone_destino, motivo_descarte, crm_medico, cpf_paciente, estoque(medicamentos(nome, dosagem))",
         )
-        .eq("id_ubs", profile.id_ubs)
+        .eq("id_ubs", idUbs)
         .order("created_at", { ascending: false })
         .limit(10);
 
@@ -172,11 +176,11 @@ function Transactions() {
       console.error("Erro ao carregar histórico:", error);
       toast.error("Não foi possível carregar o histórico de movimentações.");
     }
-  }, [profile?.id_ubs]);
+  }, [idUbs]);
 
   const fetchAvailableLots = useCallback(
     async (medicamentoId: string | number) => {
-      if (!profile?.id_ubs) return;
+      if (!idUbs) return;
 
       const requestId = ++lotsRequestId.current;
       setLoadingLots(true);
@@ -186,20 +190,24 @@ function Transactions() {
         const { data, error } = await supabase
           .from("estoque")
           .select("id, lote, quantidade, medicamentos(ativo)")
-          .eq("id_ubs", profile.id_ubs)
+          .eq("id_ubs", idUbs)
           .eq("id_medicamento", medicamentoId)
           .gt("quantidade", 0)
           .order("lote", { ascending: true });
 
         if (error) throw error;
-
-        // Não deixa uma consulta antiga substituir os lotes do medicamento atual.
         if (requestId !== lotsRequestId.current) return;
 
-        const activeLots = (data ?? []).filter(
-          (item: any) => item.medicamentos?.ativo === true,
-        );
-        setAvailableLots(activeLots as unknown as AvailableLot[]);
+        const lots = (data ?? []) as unknown as AvailableLot[];
+        const activeLots = lots.filter((item) => {
+          const medication = Array.isArray(item.medicamentos)
+            ? item.medicamentos[0]
+            : item.medicamentos;
+
+          return medication?.ativo === true;
+        });
+
+        setAvailableLots(activeLots);
       } catch (error) {
         if (requestId === lotsRequestId.current) {
           console.error("Erro ao buscar lotes:", error);
@@ -212,32 +220,33 @@ function Transactions() {
         }
       }
     },
-    [profile?.id_ubs],
+    [idUbs],
   );
 
   useEffect(() => {
-    if (!profile?.id_ubs) return;
+    if (!idUbs) return;
 
-    void loadCatalog();
-    void loadHistory();
-  }, [profile?.id_ubs, loadCatalog, loadHistory]);
+    const timer = window.setTimeout(() => {
+      void loadCatalog();
+      void loadHistory();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [idUbs, loadCatalog, loadHistory]);
 
   useEffect(() => {
-    if (!formData.medicamento_id || !profile?.id_ubs) {
-      // Invalida uma consulta anterior que ainda esteja em andamento.
-      lotsRequestId.current += 1;
-      setAvailableLots([]);
-      setLoadingLots(false);
-      return;
-    }
+    if (!idUbs || !formData.medicamento_id) return;
 
-    void fetchAvailableLots(formData.medicamento_id);
-  }, [
-    formData.tipo,
-    formData.medicamento_id,
-    profile?.id_ubs,
-    fetchAvailableLots,
-  ]);
+    const medicamentoId = formData.medicamento_id;
+    const timer = window.setTimeout(() => {
+      void fetchAvailableLots(medicamentoId);
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      lotsRequestId.current += 1;
+    };
+  }, [idUbs, formData.tipo, formData.medicamento_id, fetchAvailableLots]);
 
   const resetSaidaFields = () => {
     setDestinoSaida("");
@@ -250,40 +259,37 @@ function Transactions() {
     setMotivoDescarte("");
   };
 
-  // Funções de máscara e formatação
   const formatCPFOrSUS = (value: string) => {
-    // Remove caracteres não numéricos
     const numbers = value.replace(/\D/g, "");
+
     if (numbers.length <= 11) {
-      // Formata como CPF (000.000.000-00)
       return numbers
         .replace(/(\d{3})(\d)/, "$1.$2")
         .replace(/(\d{3})(\d)/, "$1.$2")
         .replace(/(\d{3})(\d{1,2})/, "$1-$2")
         .slice(0, 14);
-    } else {
-      // Permite até 15 números do Cartão SUS (formato livre)
-      return numbers.slice(0, 15);
     }
+
+    return numbers.slice(0, 15);
   };
 
   const formatPhone = (value: string) => {
     const numbers = value.replace(/\D/g, "");
+
     return numbers
       .replace(/(\d{2})(\d)/, "($1) $2")
       .replace(/(\d{5})(\d)/, "$1-$2")
       .slice(0, 15);
   };
 
-  const formatCRM = (value: string) => {
-    // Converte as letras para maiúsculas
-    return value.toUpperCase();
-  };
+  const formatCRM = (value: string) => value.toUpperCase();
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!profile?.id_ubs) return;
+    if (!idUbs) return;
+
     setLoading(true);
+
     try {
       const nomeDestino =
         destinoSaida === "paciente"
@@ -299,7 +305,7 @@ function Transactions() {
 
       const params = {
         p_medicamento_id: Number(formData.medicamento_id),
-        p_ubs_id: Number(profile.id_ubs),
+        p_ubs_id: Number(idUbs),
         p_tipo: formData.tipo,
         p_quantidade: Number(formData.quantidade),
         p_lote:
@@ -363,10 +369,14 @@ function Transactions() {
 
       toast.success("Movimentação registrada com sucesso!");
       triggerInventoryReload();
-      // Recarregar lotes se for saída e tiver medicamento selecionado
+
       if (formData.tipo === "saida" && formData.medicamento_id) {
         await fetchAvailableLots(formData.medicamento_id);
       }
+
+      lotsRequestId.current += 1;
+      setAvailableLots([]);
+      setLoadingLots(false);
       setFormData({
         tipo: "entrada",
         medicamento_id: "",
@@ -377,21 +387,18 @@ function Transactions() {
       setSelectedMedLabel("");
       resetSaidaFields();
       await loadHistory();
-    } catch (err) {
+    } catch (error) {
       toast.error("Erro inesperado.");
-      console.error(err);
+      console.error(error);
     } finally {
       setLoading(false);
     }
   };
 
-  // ─── Render ─────────────────────────────────────────────────────────────────
-
   return (
     <section className="space-y-6">
       <Toaster position="top-right" />
 
-      {/* Cabeçalho */}
       <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
         <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
           Movimentações
@@ -401,7 +408,6 @@ function Transactions() {
         </p>
       </div>
 
-      {/* Formulário */}
       <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
         <h3 className="mb-4 text-base font-semibold text-slate-900 dark:text-slate-100">
           Registrar Movimentação
@@ -409,7 +415,6 @@ function Transactions() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {/* Tipo */}
             <div>
               <label htmlFor={`${formFieldId}-tipo`} className={labelCls}>
                 Tipo
@@ -417,11 +422,15 @@ function Transactions() {
               <select
                 id={`${formFieldId}-tipo`}
                 value={formData.tipo}
-                onChange={(e) => {
+                onChange={(event) => {
                   lotsRequestId.current += 1;
                   setAvailableLots([]);
                   setLoadingLots(false);
-                  setFormData({ ...formData, tipo: e.target.value, lote: "" });
+                  setFormData({
+                    ...formData,
+                    tipo: event.target.value,
+                    lote: "",
+                  });
                   resetSaidaFields();
                 }}
                 className={inputCls}
@@ -432,9 +441,8 @@ function Transactions() {
               </select>
             </div>
 
-            {/* Medicamento — campo visual + botão que abre o modal de busca */}
             <div>
-              <label className={labelCls}>Medicamento</label>
+              <span className={labelCls}>Medicamento</span>
               <div className="mt-1.5 flex gap-2">
                 <div
                   className={`flex min-w-0 flex-1 items-center rounded-2xl border px-4 py-3 text-sm ${
@@ -458,11 +466,9 @@ function Transactions() {
                   <span className="hidden sm:inline">Buscar</span>
                 </button>
               </div>
-              {/* Input oculto para garantir validação do formulário */}
               <input type="hidden" value={formData.medicamento_id} required />
             </div>
 
-            {/* Quantidade */}
             <div>
               <label htmlFor={`${formFieldId}-quantidade`} className={labelCls}>
                 Quantidade
@@ -471,8 +477,9 @@ function Transactions() {
                 id={`${formFieldId}-quantidade`}
                 type="number"
                 value={formData.quantidade}
-                onChange={(e) => {
-                  const value = e.target.value;
+                onChange={(event) => {
+                  const value = event.target.value;
+
                   if (
                     value === "" ||
                     (/^\d+$/.test(value) &&
@@ -482,13 +489,15 @@ function Transactions() {
                     setFormData({ ...formData, quantidade: value });
                   }
                 }}
-                onKeyDown={(e) => {
-                  const shortcut = (e.ctrlKey || e.metaKey) &&
-                    ["a", "c", "v", "x"].includes(e.key.toLowerCase());
+                onKeyDown={(event) => {
+                  const shortcut =
+                    (event.ctrlKey || event.metaKey) &&
+                    ["a", "c", "v", "x"].includes(event.key.toLowerCase());
+
                   if (shortcut) return;
 
                   if (
-                    !/[0-9]/.test(e.key) &&
+                    !/[0-9]/.test(event.key) &&
                     ![
                       "Backspace",
                       "Delete",
@@ -499,9 +508,9 @@ function Transactions() {
                       "Tab",
                       "Home",
                       "End",
-                    ].includes(e.key)
+                    ].includes(event.key)
                   ) {
-                    e.preventDefault();
+                    event.preventDefault();
                   }
                 }}
                 className={inputCls}
@@ -510,7 +519,6 @@ function Transactions() {
               />
             </div>
 
-            {/* Lote */}
             <div>
               <label htmlFor={`${formFieldId}-lote`} className={labelCls}>
                 Lote
@@ -519,8 +527,8 @@ function Transactions() {
                 <select
                   id={`${formFieldId}-lote`}
                   value={formData.lote}
-                  onChange={(e) =>
-                    setFormData({ ...formData, lote: e.target.value })
+                  onChange={(event) =>
+                    setFormData({ ...formData, lote: event.target.value })
                   }
                   className={`${inputCls} disabled:opacity-50`}
                   required
@@ -548,8 +556,8 @@ function Transactions() {
                     type="text"
                     list="available-lots-inputs"
                     value={formData.lote}
-                    onChange={(e) =>
-                      setFormData({ ...formData, lote: e.target.value })
+                    onChange={(event) =>
+                      setFormData({ ...formData, lote: event.target.value })
                     }
                     placeholder="Ex: LOTE2025A"
                     className={inputCls}
@@ -565,7 +573,6 @@ function Transactions() {
               )}
             </div>
 
-            {/* ── Campos condicionais de Saída ── */}
             {formData.tipo === "saida" && (
               <>
                 <div className="md:col-span-2">
@@ -578,10 +585,11 @@ function Transactions() {
                   <select
                     id={`${formFieldId}-destino`}
                     value={destinoSaida}
-                    onChange={(e) => {
-                      setDestinoSaida(e.target.value as DestinoSaida);
+                    onChange={(event) => {
+                      setDestinoSaida(event.target.value as DestinoSaida);
                       setNomePaciente("");
                       setCpfSus("");
+                      setCrmMedico("");
                       setTelefonePaciente("");
                       setFuncionarioResponsavel("");
                       setSetorSala("");
@@ -610,7 +618,9 @@ function Transactions() {
                         id={`${formFieldId}-nome-paciente`}
                         type="text"
                         value={nomePaciente}
-                        onChange={(e) => setNomePaciente(e.target.value)}
+                        onChange={(event) =>
+                          setNomePaciente(event.target.value)
+                        }
                         placeholder="Nome completo"
                         className={inputCls}
                         required
@@ -627,8 +637,8 @@ function Transactions() {
                         id={`${formFieldId}-cpf-sus`}
                         type="text"
                         value={cpfSus}
-                        onChange={(e) =>
-                          setCpfSus(formatCPFOrSUS(e.target.value))
+                        onChange={(event) =>
+                          setCpfSus(formatCPFOrSUS(event.target.value))
                         }
                         placeholder="000.000.000-00 ou nº do Cartão SUS"
                         className={inputCls}
@@ -646,8 +656,8 @@ function Transactions() {
                         id={`${formFieldId}-crm-medico`}
                         type="text"
                         value={crmMedico}
-                        onChange={(e) =>
-                          setCrmMedico(formatCRM(e.target.value))
+                        onChange={(event) =>
+                          setCrmMedico(formatCRM(event.target.value))
                         }
                         placeholder="CRM/UF"
                         className={inputCls}
@@ -665,8 +675,8 @@ function Transactions() {
                         id={`${formFieldId}-telefone`}
                         type="text"
                         value={telefonePaciente}
-                        onChange={(e) =>
-                          setTelefonePaciente(formatPhone(e.target.value))
+                        onChange={(event) =>
+                          setTelefonePaciente(formatPhone(event.target.value))
                         }
                         placeholder="(99) 99999-9999"
                         className={inputCls}
@@ -688,8 +698,8 @@ function Transactions() {
                         id={`${formFieldId}-funcionario`}
                         type="text"
                         value={funcionarioResponsavel}
-                        onChange={(e) =>
-                          setFuncionarioResponsavel(e.target.value)
+                        onChange={(event) =>
+                          setFuncionarioResponsavel(event.target.value)
                         }
                         placeholder="Nome do funcionário"
                         className={inputCls}
@@ -707,7 +717,7 @@ function Transactions() {
                         id={`${formFieldId}-setor`}
                         type="text"
                         value={setorSala}
-                        onChange={(e) => setSetorSala(e.target.value)}
+                        onChange={(event) => setSetorSala(event.target.value)}
                         placeholder="Ex: Enfermaria, Sala 3"
                         className={inputCls}
                         required
@@ -727,7 +737,9 @@ function Transactions() {
                     <textarea
                       id={`${formFieldId}-motivo-descarte`}
                       value={motivoDescarte}
-                      onChange={(e) => setMotivoDescarte(e.target.value)}
+                      onChange={(event) =>
+                        setMotivoDescarte(event.target.value)
+                      }
                       placeholder="Ex: Medicamento Vencido, Avaria..."
                       rows={3}
                       className={`${inputCls} resize-none`}
@@ -738,7 +750,6 @@ function Transactions() {
               </>
             )}
 
-            {/* Data de vencimento — apenas na entrada */}
             {formData.tipo === "entrada" && (
               <div>
                 <label
@@ -751,10 +762,10 @@ function Transactions() {
                   id={`${formFieldId}-data-vencimento`}
                   type="date"
                   value={formData.data_vencimento}
-                  onChange={(e) =>
+                  onChange={(event) =>
                     setFormData({
                       ...formData,
-                      data_vencimento: e.target.value,
+                      data_vencimento: event.target.value,
                     })
                   }
                   className={inputCls}
@@ -775,7 +786,6 @@ function Transactions() {
         </form>
       </div>
 
-      {/* Histórico recente */}
       <div className="rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
         <div className="border-b border-slate-100 px-6 py-4 dark:border-slate-700">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -865,7 +875,6 @@ function Transactions() {
         </div>
       </div>
 
-      {/* ── Modal de Busca de Medicamento ── */}
       {isSearchModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 px-4 pt-[10vh] backdrop-blur-sm"
@@ -904,16 +913,14 @@ function Transactions() {
           <div
             className="flex w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-800"
             style={{ maxHeight: "75vh" }}
-            onClick={(e) => e.stopPropagation()}
           >
-            {/* Cabeçalho do modal */}
             <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-700">
               <Search className="h-4 w-4 shrink-0 text-blue-500" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Digite o nome, dosagem ou tipo..."
                 aria-label="Buscar medicamento por nome, dosagem ou tipo"
                 className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
@@ -928,7 +935,6 @@ function Transactions() {
               </button>
             </div>
 
-            {/* Lista de resultados */}
             <div className="overflow-y-auto">
               {filteredCatalog.length === 0 ? (
                 <div className="px-5 py-10 text-center">
@@ -971,7 +977,6 @@ function Transactions() {
               )}
             </div>
 
-            {/* Rodapé com contagem */}
             <div className="border-t border-slate-100 px-5 py-2.5 dark:border-slate-700">
               <p className="text-xs text-slate-400 dark:text-slate-500">
                 {filteredCatalog.length} medicamento

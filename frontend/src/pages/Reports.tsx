@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Download, FileText } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import toast, { Toaster } from 'react-hot-toast'
+import {
+  buildCsvContent,
+  buildCsvFileName,
+  formatDateBR,
+  formatDateTimeBR,
+  getReportFilterValues,
+  type ReportFilters,
+} from '../lib/reportUtils'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -23,49 +31,7 @@ interface HistoryItem {
   } | null
 }
 
-interface AuditRow {
-  created_at: string
-  tipo: string
-  quantidade: number
-  destino_saida: string | null
-  nome_destino: string | null
-  documento_destino: string | null
-  telefone_destino: string | null
-  motivo_descarte: string | null
-  estoque: {
-    lote: string
-    data_vencimento: string | null
-    medicamentos: { nome: string; dosagem: string } | null
-  } | null
-}
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-const formatDateBR = (iso: string | null | undefined): string => {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleDateString('pt-BR')
-}
-
-const formatDateTimeBR = (iso: string): string =>
-  new Date(iso).toLocaleString('pt-BR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  })
-
-const csvField = (value: string | number | null | undefined): string => {
-  const str = value == null ? '' : String(value)
-  return `"${str.replace(/"/g, '""')}"`
-}
-
-interface ReportFilters {
-  startDate: string
-  endDate: string
-}
-
-const getReportFilterValues = (filters: ReportFilters) => ({
-  startDate: filters.startDate || null,
-  endDate: filters.endDate ? `${filters.endDate}T23:59:59` : null,
-})
+type AuditRow = Omit<HistoryItem, 'id'>
 
 // ─── Componente ───────────────────────────────────────────────────────────────
 
@@ -77,12 +43,7 @@ function Reports() {
   const [isExporting, setIsExporting] = useState(false)
   const [filters, setFilters] = useState<ReportFilters>({ startDate: '', endDate: '' })
 
-  useEffect(() => {
-    if (!profile?.id_ubs) return
-    loadHistory()
-  }, [profile?.id_ubs, filters])
-
-  const loadHistory = async () => {
+  const loadHistory = useCallback(async () => {
     if (!profile?.id_ubs) return
     setLoading(true)
     try {
@@ -104,7 +65,16 @@ function Reports() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [profile, filters])
+
+  useEffect(() => {
+    if (!profile?.id_ubs) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void loadHistory()
+    })
+    return () => { cancelled = true }
+  }, [profile?.id_ubs, loadHistory])
 
   const handleExportCSV = async () => {
     if (!profile?.id_ubs) return
@@ -123,35 +93,8 @@ function Reports() {
       const rows = (data as unknown as AuditRow[]) ?? []
       if (rows.length === 0) { toast('Nenhum dado encontrado para o período.', { icon: 'ℹ️' }); return }
 
-      const headers = ['Data','UBS','Medicamento','Dosagem','Lote','Validade','Tipo','Quantidade','Destino','Nome / Beneficiário','CPF / Cartão SUS','Telefone','Motivo do Descarte']
-      const csvRows = rows.map(row => {
-        const destinoLabel =
-          row.tipo === 'entrada' ? 'Abastecimento'
-          : row.destino_saida === 'paciente'    ? 'Paciente'
-          : row.destino_saida === 'uso_interno' ? 'Uso Interno'
-          : row.destino_saida === 'descarte'    ? 'Descarte'
-          : '—'
-        return [
-          csvField(formatDateTimeBR(row.created_at)),
-          csvField(profile.id_ubs),
-          csvField(row.estoque?.medicamentos?.nome ?? '—'),
-          csvField(row.estoque?.medicamentos?.dosagem ?? '—'),
-          csvField(row.estoque?.lote ?? '—'),
-          csvField(formatDateBR(row.estoque?.data_vencimento ?? null)),
-          csvField(row.tipo === 'entrada' ? 'Entrada' : 'Saída'),
-          csvField(row.quantidade),
-          csvField(destinoLabel),
-          csvField(row.nome_destino ?? '—'),
-          csvField(row.documento_destino ?? '—'),
-          csvField(row.telefone_destino ?? '—'),
-          csvField(row.motivo_descarte ?? '—'),
-        ]
-      })
-
-      const sep = ';'
-      const csvContent = '\uFEFF' + [headers.map(h => csvField(h)).join(sep), ...csvRows.map(r => r.join(sep))].join('\n')
-      const ubsSlug = String(profile.id_ubs).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'_').replace(/[^a-zA-Z0-9_]/g,'')
-      const fileName = `Relatorio_Movimentacoes_${ubsSlug}_${new Date().toISOString().slice(0,10)}.csv`
+      const csvContent = buildCsvContent(rows, profile.id_ubs)
+      const fileName = buildCsvFileName(profile.id_ubs)
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')

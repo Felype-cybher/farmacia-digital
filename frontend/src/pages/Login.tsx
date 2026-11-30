@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { useTheme } from '../context/ThemeContext'
+import { useTheme } from '../context/ThemeContext.context'
 import { Moon, Sun, ArrowLeft } from 'lucide-react'
 import logo from '../assets/logo.png'
 import { APP_NAME } from '../lib/brand'
@@ -22,7 +22,7 @@ function Login() {
     setErrorMessage('')
     try {
       await signIn(email, password)
-      navigate('/app', { replace: true })
+      void navigate('/app', { replace: true })
     } catch {
       setErrorMessage('Não foi possível fazer login. Verifique suas credenciais.')
     } finally {
@@ -38,7 +38,7 @@ function Login() {
       <div className="absolute left-5 top-5 z-10">
         <button
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => { void navigate('/') }}
           className="flex items-center gap-2 rounded-xl p-2 text-slate-500 transition hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
         >
           <ArrowLeft className="h-5 w-5" />

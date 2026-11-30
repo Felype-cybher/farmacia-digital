@@ -6,7 +6,7 @@ import {
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
-import { useTheme } from '../context/ThemeContext'
+import { useTheme } from '../context/ThemeContext.context'
 import logo from '../assets/logo.png'
 import { APP_NAME, getUnitLabel } from '../lib/brand'
 
@@ -359,7 +359,7 @@ function MainLayout() {
     setSignOutError(null)
     try {
       await signOut()
-      navigate('/')
+      void navigate('/')
     } catch (error) {
       console.error('Falha ao sair:', error)
       setSignOutError('Não foi possível encerrar a sessão.')
@@ -370,7 +370,7 @@ function MainLayout() {
   const toggleNotifications = useCallback(() => setNotifOpen(prev => !prev), [])
   const openInventory = useCallback(() => {
     setNotifOpen(false)
-    navigate('/app/inventory')
+    void navigate('/app/inventory')
   }, [navigate])
 
   useEffect(() => {

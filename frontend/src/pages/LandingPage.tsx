@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom'
 import { Search, ShieldCheck } from 'lucide-react'
 import { Moon, Sun } from 'lucide-react'
-import { useTheme } from '../context/ThemeContext'
+import { useTheme } from '../context/ThemeContext.context'
 import logo from '../assets/logo.png'
 import { APP_NAME } from '../lib/brand'
 
@@ -60,7 +60,7 @@ function LandingPage() {
               {/* Botão — Consultar Medicamentos */}
               <button
                 type="button"
-                onClick={() => navigate('/consulta')}
+                onClick={() => { void navigate('/consulta') }}
                 className="group flex w-full items-center gap-5 border-b border-slate-100 px-8 py-7 text-left transition-all duration-150 hover:bg-blue-50 active:scale-[0.99] dark:border-slate-700 dark:hover:bg-slate-700/50"
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-100 text-blue-600 transition group-hover:bg-blue-600 group-hover:text-white dark:bg-blue-900/40 dark:text-blue-400">
@@ -82,7 +82,7 @@ function LandingPage() {
               {/* Botão — Acesso Administrativo */}
               <button
                 type="button"
-                onClick={() => navigate('/login')}
+                onClick={() => { void navigate('/login') }}
                 className="group flex w-full items-center gap-5 px-8 py-7 text-left transition-all duration-150 hover:bg-slate-50 active:scale-[0.99] dark:hover:bg-slate-700/50"
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-600 transition group-hover:bg-slate-800 group-hover:text-white dark:bg-slate-700 dark:text-slate-300">

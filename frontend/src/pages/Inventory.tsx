@@ -286,7 +286,7 @@ function Inventory() {
               onClick={() => {
                 toast.dismiss(t.id)
                 // Navega para Movimentações passando o id via location.state
-                navigate('/app/transactions', { state: { preselectedMedId: newMedId } })
+                void navigate('/app/transactions', { state: { preselectedMedId: newMedId } })
                 setNewMedId(null)
               }}
               className="flex-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
@@ -621,7 +621,7 @@ function Inventory() {
                             <button
                               type="button"
                               title="Ver histórico do lote"
-                              onClick={() => openHistoryModal(item)}
+                              onClick={() => { void openHistoryModal(item) }}
                               className="rounded-xl p-2 text-slate-400 transition-all hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                               aria-label="Ver histórico do lote"
                             >
@@ -688,7 +688,7 @@ function Inventory() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="space-y-4 p-6">
+            <form onSubmit={(e) => { void handleCreate(e) }} className="space-y-4 p-6">
               <MedFormFields form={createForm} onChange={setCreateForm} />
               <div className="flex gap-3 pt-1">
                 <button type="button" onClick={closeCreateModal} className="flex-1 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700">
@@ -720,7 +720,7 @@ function Inventory() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleEdit} className="space-y-4 p-6">
+            <form onSubmit={(e) => { void handleEdit(e) }} className="space-y-4 p-6">
               <MedFormFields form={editForm} onChange={setEditForm} />
               <div className="flex gap-3 pt-1">
                 <button type="button" onClick={closeEditModal} className="flex-1 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700">
@@ -768,7 +768,7 @@ function Inventory() {
               </button>
               <button
                 type="button"
-                onClick={handleDeactivate}
+                onClick={() => { void handleDeactivate() }}
                 disabled={savingDeactivate}
                 className="flex-1 rounded-2xl bg-red-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
               >

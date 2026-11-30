@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../lib/supabase', () => ({ supabase: mocks.supabase }))
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }))
-vi.mock('../context/ThemeContext', () => ({
+vi.mock('../context/ThemeContext.context', () => ({
   useTheme: () => ({ isDark: mocks.theme.isDark, toggleTheme: mocks.toggleTheme }),
 }))
 

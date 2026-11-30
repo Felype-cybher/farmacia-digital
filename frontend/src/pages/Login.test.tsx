@@ -16,7 +16,7 @@ vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ signIn: mocks.signIn }),
 }))
 
-vi.mock('../context/ThemeContext', () => ({
+vi.mock('../context/ThemeContext.context', () => ({
   useTheme: () => mocks.theme,
 }))
 

@@ -75,6 +75,7 @@ function Inventory() {
   const [inventory, setInventory] = useState<StockItem[]>([])
   const [searchTerm, setSearchTerm] = useState('')
   const [loading, setLoading] = useState(false)
+  const [inventoryError, setInventoryError] = useState<string | null>(null)
 
   // Modal de criação
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -103,45 +104,57 @@ function Inventory() {
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null)
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const inventoryRequestId = useRef(0)
+  const historyRequestId = useRef(0)
 
   // ─── Carga de dados ──────────────────────────────────────────────────────────
 
   // Declarada antes dos useEffects que a referenciam
   const loadInventory = useCallback(async () => {
-    if (!profile?.id_ubs) return
-    await Promise.resolve()
-    setLoading(true)
-    const { data, error } = await supabase
-      .from('estoque')
-      .select('id, lote, quantidade, quantidade_minima, data_vencimento, id_ubs, id_medicamento, medicamentos(id, nome, dosagem, tipo, ativo)')
-      .eq('id_ubs', profile.id_ubs)
-      // Ordenação no banco: por id para consistência de paginação futura
-      // A ordenação por ativo+nome é feita no frontend (join não suporta order por coluna relacionada)
-      .order('id', { ascending: true })
-
-    setLoading(false)
-    if (error) {
-      console.error('Erro na busca de estoque:', error)
+    const requestId = ++inventoryRequestId.current
+    const idUbs = profile?.id_ubs
+    if (!idUbs) {
       setInventory([])
+      setInventoryError(null)
+      setLoading(false)
       return
     }
 
-    const rows = (data ?? []) as unknown as StockItem[]
+    await Promise.resolve()
+    if (requestId !== inventoryRequestId.current) return
+    setLoading(true)
+    setInventoryError(null)
+    try {
+      const { data, error } = await supabase
+        .from('estoque')
+        .select('id, lote, quantidade, quantidade_minima, data_vencimento, id_ubs, id_medicamento, medicamentos(id, nome, dosagem, tipo, ativo)')
+        .eq('id_ubs', idUbs)
+        .order('id', { ascending: true })
 
-    // Ordenação dupla no frontend:
-    // 1º ativos antes de inativos (ativo: true → false)
-    // 2º por nome do medicamento dentro de cada grupo
-    const sorted = [...rows].sort((a, b) => {
-      const aAtivo = a.medicamentos?.ativo !== false ? 1 : 0
-      const bAtivo = b.medicamentos?.ativo !== false ? 1 : 0
-      if (bAtivo !== aAtivo) return bAtivo - aAtivo  // ativos primeiro
-      const aNome = a.medicamentos?.nome ?? ''
-      const bNome = b.medicamentos?.nome ?? ''
-      return aNome.localeCompare(bNome, 'pt-BR')
-    })
+      if (requestId !== inventoryRequestId.current) return
+      if (error) throw error
 
-    setInventory(sorted)
-  }, [profile])
+      const rows = (data ?? []) as unknown as StockItem[]
+      const sorted = [...rows].sort((a, b) => {
+        const aAtivo = a.medicamentos?.ativo !== false ? 1 : 0
+        const bAtivo = b.medicamentos?.ativo !== false ? 1 : 0
+        if (bAtivo !== aAtivo) return bAtivo - aAtivo
+        return (a.medicamentos?.nome ?? '').localeCompare(
+          b.medicamentos?.nome ?? '',
+          'pt-BR',
+        )
+      })
+      setInventory(sorted)
+    } catch (error) {
+      if (requestId !== inventoryRequestId.current) return
+      console.error('Erro na busca de estoque:', error)
+      setInventory([])
+      setInventoryError('Não foi possível carregar o estoque.')
+    } finally {
+      if (requestId === inventoryRequestId.current) setLoading(false)
+    }
+  }, [profile?.id_ubs])
 
   // ─── Modal Criar ─────────────────────────────────────────────────────────────
 
@@ -163,46 +176,25 @@ function Inventory() {
 
   // Declarada antes do useEffect de Escape que a referencia
   const closeHistoryModal = useCallback(() => {
+    historyRequestId.current += 1
     setHistoryTarget(null)
     setHistoryEntries([])
+    setHistoryError(null)
+    setLoadingHistory(false)
   }, [])
 
   // ─── useEffect: carga inicial ────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!profile?.id_ubs) return
-    const idUbs = profile.id_ubs
     let cancelled = false
-    const fetch = async () => {
-      // Primeiro await — garante que setLoading não é chamado sincronamente no efeito
-      await Promise.resolve()
-      if (cancelled) return
-      setLoading(true)
-      const { data, error } = await supabase
-        .from('estoque')
-        .select('id, lote, quantidade, quantidade_minima, data_vencimento, id_ubs, id_medicamento, medicamentos(id, nome, dosagem, tipo, ativo)')
-        .eq('id_ubs', idUbs)
-        .order('id', { ascending: true })
-      if (cancelled) return
-      setLoading(false)
-      if (error) {
-        console.error('Erro na busca de estoque:', error)
-        setInventory([])
-        return
-      }
-      const rows = (data ?? []) as unknown as StockItem[]
-      // Ordenação dupla: ativos primeiro, depois por nome
-      const sorted = [...rows].sort((a, b) => {
-        const aAtivo = a.medicamentos?.ativo !== false ? 1 : 0
-        const bAtivo = b.medicamentos?.ativo !== false ? 1 : 0
-        if (bAtivo !== aAtivo) return bAtivo - aAtivo
-        return (a.medicamentos?.nome ?? '').localeCompare(b.medicamentos?.nome ?? '', 'pt-BR')
-      })
-      setInventory(sorted)
+    queueMicrotask(() => {
+      if (!cancelled) void loadInventory()
+    })
+    return () => {
+      cancelled = true
+      inventoryRequestId.current += 1
     }
-    void fetch()
-    return () => { cancelled = true }
-  }, [profile?.id_ubs, inventoryReloadKey])
+  }, [loadInventory, inventoryReloadKey])
 
   // Fecha modais com Escape — ordem de prioridade: mais recente primeiro
   useEffect(() => {
@@ -429,6 +421,7 @@ function Inventory() {
 
   const openHistoryModal = async (item: StockItem) => {
     if (!item.medicamentos) return
+    const requestId = ++historyRequestId.current
 
     setHistoryTarget({
       estoqueId: item.id,
@@ -436,23 +429,26 @@ function Inventory() {
       lote: item.lote,
     })
     setHistoryEntries([])
+    setHistoryError(null)
     setLoadingHistory(true)
 
-    // Filtra pelo id da linha de estoque — identifica unicamente medicamento + lote + UBS
-    const { data, error } = await supabase
-      .from('historico')
-      .select('id, created_at, tipo, quantidade')
-      .eq('id_estoque', item.id)
-      .order('created_at', { ascending: false })
+    try {
+      const { data, error } = await supabase
+        .from('historico')
+        .select('id, created_at, tipo, quantidade')
+        .eq('id_estoque', item.id)
+        .order('created_at', { ascending: false })
 
-    setLoadingHistory(false)
-
-    if (error) {
-      console.error('Erro ao carregar histórico do lote:', error.code, error.message)
-      return
+      if (requestId !== historyRequestId.current) return
+      if (error) throw error
+      setHistoryEntries(data ?? [])
+    } catch (error) {
+      if (requestId !== historyRequestId.current) return
+      console.error('Erro ao carregar histórico do lote:', error)
+      setHistoryError('Não foi possível carregar o histórico deste lote.')
+    } finally {
+      if (requestId === historyRequestId.current) setLoadingHistory(false)
     }
-
-    setHistoryEntries(data ?? [])
   }
 
   // ─── Render ──────────────────────────────────────────────────────────────────
@@ -668,7 +664,7 @@ function Inventory() {
                 {filteredInventory.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-5 py-10 text-center text-sm text-slate-400 dark:text-slate-500">
-                      Nenhum medicamento encontrado.
+                      {inventoryError ?? 'Nenhum medicamento encontrado.'}
                     </td>
                   </tr>
                 )}
@@ -827,6 +823,10 @@ function Inventory() {
                 <div className="flex items-center justify-center py-16">
                   <p className="text-sm text-slate-500 dark:text-slate-400">Carregando histórico...</p>
                 </div>
+              ) : historyError ? (
+                <p role="alert" className="px-6 py-16 text-center text-sm text-red-600 dark:text-red-400">
+                  {historyError}
+                </p>
               ) : historyEntries.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
                   <ClipboardList className="h-8 w-8 text-slate-200 dark:text-slate-600" />

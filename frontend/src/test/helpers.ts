@@ -1,11 +1,13 @@
 export interface BuilderResponse<T> {
   data: T | null
   error: unknown
+  count?: number | null
 }
 
 export interface BuilderOptions<T> {
   data?: T | null
   error?: unknown
+  count?: number | null
   reject?: () => unknown
   promise?: Promise<BuilderResponse<T>>
 }
@@ -36,6 +38,7 @@ export const makeBuilder = <T>(options: BuilderOptions<T> = {}) => {
           : Promise.resolve({
               data: options.data ?? null,
               error: options.error ?? null,
+              count: options.count,
             }))
       return response.then(onfulfilled ?? undefined, onrejected ?? undefined)
     },

@@ -80,91 +80,84 @@ function PublicConsulta() {
 
   const [allMedications, setAllMedications] = useState<MedicationResult[]>([])
   const [loadingData, setLoadingData] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [visibleCount, setVisibleCount] = useState(MEDICATIONS_PAGE_SIZE)
 
   useEffect(() => {
+    let cancelled = false
     const loadAll = async () => {
       setLoadingData(true)
+      setLoadError(null)
 
-      // Join triplo: estoque → medicamentos + estoque → ubs
-      // Ajuste os nomes das colunas de ubs se necessário (nome, endereco)
-      const { data, error } = await supabase
-        .from('estoque')
-        .select('quantidade, medicamentos(nome, dosagem, tipo, ativo), ubs(nome_ubs, endereco)')
+      try {
+        const { data, error } = await supabase
+          .from('estoque')
+          .select('quantidade, medicamentos(nome, dosagem, tipo, ativo), ubs(nome_ubs, endereco)')
+        if (error) throw error
 
-      console.log('[PublicConsulta] Dados brutos:', data)
-      console.log('[PublicConsulta] Erro:', error)
+        const activeRows = (data ?? []).filter(row => {
+          if (!row.medicamentos) return false
+          const med = row.medicamentos as unknown as {
+            nome?: string | null
+            dosagem?: string | null
+            tipo?: string | null
+            ativo?: boolean | null
+          }
+          return med.ativo === true && (med.nome != null || med.dosagem != null)
+        })
 
-      setLoadingData(false)
+        const grouped = new Map<string, MedicationResult>()
+        for (const row of activeRows) {
+          const med = row.medicamentos as unknown as {
+            nome?: string | null
+            dosagem?: string | null
+            tipo?: string | null
+          }
+          const ubsRaw = row.ubs as unknown as { nome_ubs?: string | null; endereco?: string | null } | null
+          const nome = med.nome ?? ''
+          const dosagem = med.dosagem ?? ''
+          const key = `${nome}|${dosagem}`
+          const quantidade = Number(row.quantidade) || 0
 
-      if (error) {
-        console.error('[PublicConsulta] Erro ao carregar:', error.code, error.message)
-        return
-      }
-
-      // Filtra apenas linhas com medicamento ativo e dados mínimos
-      const activeRows = (data ?? []).filter(row => {
-        if (!row.medicamentos) return false
-        const med = row.medicamentos as unknown as {
-          nome?: string | null
-          dosagem?: string | null
-          tipo?: string | null
-          ativo?: boolean | null
-        }
-        return med.ativo === true && (med.nome != null || med.dosagem != null)
-      })
-
-      // Agrupa por nome+dosagem acumulando UBSs e somando quantidades
-      const grouped = new Map<string, MedicationResult>()
-
-      for (const row of activeRows) {
-        const med = row.medicamentos as unknown as {
-          nome?: string | null
-          dosagem?: string | null
-          tipo?: string | null
-        }
-        const ubsRaw = row.ubs as unknown as { nome_ubs?: string | null; endereco?: string | null } | null
-        const nome = med.nome ?? ''
-        const dosagem = med.dosagem ?? ''
-        const key = `${nome}|${dosagem}`
-        const quantidade = Number(row.quantidade) || 0
-
-        if (grouped.has(key)) {
-          const entry = grouped.get(key)!
-          entry.totalQuantidade += quantidade
-
-          if (ubsRaw?.nome_ubs && !entry.ubsList.some(u => u.nome_ubs === ubsRaw.nome_ubs)) {
-            entry.ubsList.push({
-              nome_ubs: ubsRaw.nome_ubs,
-              endereco: ubsRaw.endereco ?? null,
+          if (grouped.has(key)) {
+            const entry = grouped.get(key)!
+            entry.totalQuantidade += quantidade
+            if (ubsRaw?.nome_ubs && !entry.ubsList.some(u => u.nome_ubs === ubsRaw.nome_ubs)) {
+              entry.ubsList.push({
+                nome_ubs: ubsRaw.nome_ubs,
+                endereco: ubsRaw.endereco ?? null,
+              })
+            }
+          } else {
+            grouped.set(key, {
+              nome,
+              dosagem,
+              tipo: med.tipo ?? '',
+              totalQuantidade: quantidade,
+              ubsList: ubsRaw?.nome_ubs
+                ? [{ nome_ubs: ubsRaw.nome_ubs, endereco: ubsRaw.endereco ?? null }]
+                : [],
             })
           }
-        } else {
-          grouped.set(key, {
-            nome,
-            dosagem,
-            tipo: med.tipo ?? '',
-            totalQuantidade: quantidade,
-            ubsList: ubsRaw?.nome_ubs
-              ? [{ nome_ubs: ubsRaw.nome_ubs, endereco: ubsRaw.endereco ?? null }]
-              : [],
-          })
         }
+
+        const sorted = Array.from(grouped.values()).sort((a, b) =>
+          safeLower(a.nome).localeCompare(safeLower(b.nome), 'pt-BR'),
+        )
+        if (!cancelled) setAllMedications(sorted)
+      } catch (error) {
+        if (cancelled) return
+        console.error('[PublicConsulta] Erro ao carregar:', error)
+        setAllMedications([])
+        setLoadError('Não foi possível carregar os medicamentos. Tente novamente.')
+      } finally {
+        if (!cancelled) setLoadingData(false)
       }
-
-      const sorted = Array.from(grouped.values()).sort((a, b) =>
-        safeLower(a.nome).localeCompare(safeLower(b.nome), 'pt-BR'),
-      )
-
-      console.log('[PublicConsulta] Agrupados:', sorted)
-      setAllMedications(sorted)
     }
 
-    loadAll().catch((error: unknown) => {
-      console.error('[PublicConsulta] Erro ao carregar:', error)
-      setLoadingData(false)
-    })
+    void loadAll()
+    return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
@@ -186,10 +179,6 @@ function PublicConsulta() {
 
   const hasMoreMedications = visibleCount < filteredResults.length
 
-  useEffect(() => {
-    setVisibleCount(MEDICATIONS_PAGE_SIZE)
-  }, [searchTerm])
-
   const handleLoadMore = () => {
     setVisibleCount(prev => Math.min(prev + MEDICATIONS_PAGE_SIZE, filteredResults.length))
   }
@@ -201,27 +190,33 @@ function PublicConsulta() {
   const [feedbackNome, setFeedbackNome] = useState('')
   const [feedbackComentario, setFeedbackComentario] = useState('')
   const [sendingFeedback, setSendingFeedback] = useState(false)
+  const [feedbackError, setFeedbackError] = useState<string | null>(null)
 
   const handleVote = (vote: FeedbackVote) => {
     setFeedbackVote(vote)
     setFeedbackState('form')
+    setFeedbackError(null)
   }
 
   const handleSendFeedback = async (e: React.FormEvent) => {
     e.preventDefault()
     setSendingFeedback(true)
+    setFeedbackError(null)
 
-    const { error } = await supabase.from('feedbacks').insert({
-      util: feedbackVote === 'sim',
-      nome: feedbackNome.trim() || null,
-      comentario: feedbackComentario.trim() || null,
-    })
-
-    setSendingFeedback(false)
-    if (error) {
-      console.error('[PublicConsulta] Erro ao enviar feedback:', error.code, error.message)
+    try {
+      const { error } = await supabase.from('feedbacks').insert({
+        util: feedbackVote === 'sim',
+        nome: feedbackNome.trim() || null,
+        comentario: feedbackComentario.trim() || null,
+      })
+      if (error) throw error
+      setFeedbackState('sent')
+    } catch (error) {
+      console.error('[PublicConsulta] Erro ao enviar feedback:', error)
+      setFeedbackError('Não foi possível enviar sua avaliação. Tente novamente.')
+    } finally {
+      setSendingFeedback(false)
     }
-    setFeedbackState('sent')
   }
 
   // ─── Render ──────────────────────────────────────────────────────────────────
@@ -278,7 +273,10 @@ function PublicConsulta() {
             ref={searchInputRef}
             type="text"
             value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
+            onChange={e => {
+              setSearchTerm(e.target.value)
+              setVisibleCount(MEDICATIONS_PAGE_SIZE)
+            }}
             placeholder="Buscar por nome ou dosagem..."
             className="w-full rounded-2xl border border-slate-200 bg-white py-3.5 pl-11 pr-10 text-sm text-slate-900 shadow-sm outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-blue-500"
           />
@@ -301,6 +299,10 @@ function PublicConsulta() {
               {[1, 2, 3].map(i => (
                 <div key={i} className="h-20 animate-pulse rounded-2xl border border-slate-100 bg-slate-100 dark:border-slate-700 dark:bg-slate-700" />
               ))}
+            </div>
+          ) : loadError ? (
+            <div role="alert" className="rounded-2xl border border-red-200 bg-white px-6 py-10 text-center text-sm text-red-600 shadow-sm dark:border-red-900/50 dark:bg-slate-800 dark:text-red-400">
+              {loadError}
             </div>
           ) : filteredResults.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center shadow-sm dark:border-slate-700 dark:bg-slate-800">
@@ -465,6 +467,11 @@ function PublicConsulta() {
                       <Send className="h-4 w-4" />
                       {sendingFeedback ? 'Enviando...' : 'Enviar Avaliação'}
                     </button>
+                    {feedbackError && (
+                      <p role="alert" className="text-center text-sm text-red-600 dark:text-red-400">
+                        {feedbackError}
+                      </p>
+                    )}
                   </form>
                 )}
               </>

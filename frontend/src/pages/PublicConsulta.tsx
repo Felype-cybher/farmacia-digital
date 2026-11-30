@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Search, ThumbsUp, ThumbsDown, Send, CheckCircle, MapPin, Moon, Sun } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { useTheme } from '../context/ThemeContext'
+import { useTheme } from '../context/ThemeContext.context'
 import logo from '../assets/logo.png'
 import { APP_NAME } from '../lib/brand'
 
@@ -228,7 +228,7 @@ function PublicConsulta() {
       <header className="flex items-center justify-between px-6 py-5 md:px-12">
         <button
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => { void navigate('/') }}
           className="flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-600 shadow-sm transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -432,7 +432,7 @@ function PublicConsulta() {
                 </div>
 
                 {feedbackState === 'form' && (
-                  <form onSubmit={handleSendFeedback} className="mt-5 space-y-3 border-t border-slate-100 pt-5 dark:border-slate-700">
+                  <form onSubmit={(e) => { void handleSendFeedback(e) }} className="mt-5 space-y-3 border-t border-slate-100 pt-5 dark:border-slate-700">
                     <div>
                       <label htmlFor={`${feedbackFieldsId}-name`} className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                         Seu nome <span className="text-slate-400 dark:text-slate-500">(opcional)</span>

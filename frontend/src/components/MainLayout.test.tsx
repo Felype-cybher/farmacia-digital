@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../context/AuthContext', () => ({ useAuth: () => mocks.auth }))
-vi.mock('../context/ThemeContext', () => ({ useTheme: () => mocks.theme }))
+vi.mock('../context/ThemeContext.context', () => ({ useTheme: () => mocks.theme }))
 vi.mock('../lib/supabase', () => ({ supabase: { from: mocks.from } }))
 
 interface QueryResult {

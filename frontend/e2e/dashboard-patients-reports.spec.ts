@@ -143,6 +143,9 @@ test("filtra relatórios pelo próximo dia e baixa CSV protegido", async ({ page
   await page.getByRole("link", { name: "Relatórios" }).click();
   await expect(page.getByText("Medicamento relatório E2E")).toBeVisible();
 
+  // Garante que o estado de carregamento terminou antes de interagir
+  await expect(page.getByText("Carregando histórico...")).not.toBeVisible();
+
   await page.getByLabel("Data Início").fill("2026-11-20");
   await page.getByLabel("Data Fim").fill("2026-11-26");
   await expect.poll(() =>

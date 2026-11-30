@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, FileText } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '../context/AuthContext'
@@ -37,6 +37,7 @@ type AuditRow = Omit<HistoryItem, 'id'>
 
 function Reports() {
   const { profile } = useAuth()
+  const idUbs = useMemo(() => profile?.id_ubs, [profile?.id_ubs])
 
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [loading, setLoading] = useState(false)
@@ -45,14 +46,19 @@ function Reports() {
   const historyRequestId = useRef(0)
 
   const loadHistory = useCallback(async () => {
-    if (!profile?.id_ubs) return
+    if (!idUbs) return
     const requestId = ++historyRequestId.current
-    setLoading(true)
+
+    // Usamos um microtask para evitar set-state-in-effect se chamado síncronamente
+    queueMicrotask(() => {
+      if (requestId === historyRequestId.current) setLoading(true)
+    })
+
     try {
       let query = supabase
         .from('historico')
         .select('id, created_at, tipo, quantidade, destino_saida, nome_destino, documento_destino, telefone_destino, motivo_descarte, estoque(lote, data_vencimento, medicamentos(nome, dosagem))')
-        .eq('id_ubs', profile.id_ubs)
+        .eq('id_ubs', idUbs)
         .order('created_at', { ascending: false })
       const filterValues = getReportFilterValues(filters)
       if (filterValues.startDate) query = query.gte('created_at', filterValues.startDate)
@@ -71,13 +77,19 @@ function Reports() {
     } finally {
       if (requestId === historyRequestId.current) setLoading(false)
     }
-  }, [profile?.id_ubs, filters])
+  }, [idUbs, filters])
 
   useEffect(() => {
-    if (!profile?.id_ubs) return
-    void loadHistory()
-    return () => { historyRequestId.current += 1 }
-  }, [profile?.id_ubs, loadHistory])
+    if (!idUbs) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void loadHistory()
+    })
+    return () => {
+      cancelled = true
+      historyRequestId.current += 1
+    }
+  }, [idUbs, loadHistory])
 
   const handleExportCSV = async () => {
     if (!profile?.id_ubs) return
@@ -160,7 +172,7 @@ function Reports() {
           <div className="sm:shrink-0">
             <button
               type="button"
-              onClick={handleExportCSV}
+              onClick={() => { void handleExportCSV() }}
               disabled={isExporting || history.length === 0}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >

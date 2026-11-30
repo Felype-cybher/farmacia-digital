@@ -1,14 +1,5 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-
-interface ThemeContextValue {
-  isDark: boolean
-  toggleTheme: () => void
-}
-
-const ThemeContext = createContext<ThemeContextValue>({
-  isDark: false,
-  toggleTheme: () => {},
-})
+import { useEffect, useState, type ReactNode } from 'react'
+import { ThemeContext } from './ThemeContext.context'
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -36,9 +27,4 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       {children}
     </ThemeContext.Provider>
   )
-}
-
-// Hook conveniente
-export function useTheme() {
-  return useContext(ThemeContext)
 }

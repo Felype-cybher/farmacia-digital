@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, FileText } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '../context/AuthContext'
@@ -42,9 +42,11 @@ function Reports() {
   const [loading, setLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [filters, setFilters] = useState<ReportFilters>({ startDate: '', endDate: '' })
+  const historyRequestId = useRef(0)
 
   const loadHistory = useCallback(async () => {
     if (!profile?.id_ubs) return
+    const requestId = ++historyRequestId.current
     setLoading(true)
     try {
       let query = supabase
@@ -54,26 +56,27 @@ function Reports() {
         .order('created_at', { ascending: false })
       const filterValues = getReportFilterValues(filters)
       if (filterValues.startDate) query = query.gte('created_at', filterValues.startDate)
-      if (filterValues.endDate) query = query.lte('created_at', filterValues.endDate)
+      if (filterValues.endDateExclusive) {
+        query = query.lt('created_at', filterValues.endDateExclusive)
+      }
       const { data, error } = await query
       if (error) throw error
+      if (requestId !== historyRequestId.current) return
       setHistory((data as unknown as HistoryItem[]) ?? [])
     } catch (err) {
+      if (requestId !== historyRequestId.current) return
       console.error('Erro ao carregar histórico:', err)
       toast.error('Não foi possível carregar o histórico.')
       setHistory([])
     } finally {
-      setLoading(false)
+      if (requestId === historyRequestId.current) setLoading(false)
     }
-  }, [profile, filters])
+  }, [profile?.id_ubs, filters])
 
   useEffect(() => {
     if (!profile?.id_ubs) return
-    let cancelled = false
-    queueMicrotask(() => {
-      if (!cancelled) void loadHistory()
-    })
-    return () => { cancelled = true }
+    void loadHistory()
+    return () => { historyRequestId.current += 1 }
   }, [profile?.id_ubs, loadHistory])
 
   const handleExportCSV = async () => {
@@ -87,7 +90,9 @@ function Reports() {
         .order('created_at', { ascending: false })
       const filterValues = getReportFilterValues(filters)
       if (filterValues.startDate) query = query.gte('created_at', filterValues.startDate)
-      if (filterValues.endDate) query = query.lte('created_at', filterValues.endDate)
+      if (filterValues.endDateExclusive) {
+        query = query.lt('created_at', filterValues.endDateExclusive)
+      }
       const { data, error } = await query
       if (error) { toast.error('Erro ao gerar relatório.'); console.error(error.code, error.message); return }
       const rows = (data as unknown as AuditRow[]) ?? []

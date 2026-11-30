@@ -19,10 +19,19 @@ export interface CsvAuditRow {
   } | null
 }
 
-export const getReportFilterValues = (filters: ReportFilters) => ({
-  startDate: filters.startDate || null,
-  endDate: filters.endDate ? `${filters.endDate}T23:59:59` : null,
-})
+export const getReportFilterValues = (filters: ReportFilters) => {
+  const endDateExclusive = filters.endDate
+    ? new Date(`${filters.endDate}T00:00:00Z`)
+    : null
+  endDateExclusive?.setUTCDate(endDateExclusive.getUTCDate() + 1)
+
+  return {
+    startDate: filters.startDate || null,
+    endDateExclusive: endDateExclusive
+      ? `${endDateExclusive.toISOString().slice(0, 10)}T00:00:00`
+      : null,
+  }
+}
 
 export const formatDateBR = (iso: string | null | undefined): string => {
   if (!iso) return '—'
@@ -39,8 +48,9 @@ export const formatDateTimeBR = (iso: string): string =>
   })
 
 export const csvField = (value: string | number | null | undefined): string => {
-  const str = value == null ? '' : String(value)
-  return `"${str.replace(/"/g, '""')}"`
+  const raw = value == null ? '' : String(value)
+  const safe = /^[\t\r\n ]*[=+\-@]/.test(raw) ? `'${raw}` : raw
+  return `"${safe.replace(/"/g, '""')}"`
 }
 
 export const getDestinoLabel = (

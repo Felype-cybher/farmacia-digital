@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Reports from './Reports'
-import { makeBuilder } from '../test/helpers'
+import { deferred, makeBuilder } from '../test/helpers'
 
 const mocks = vi.hoisted(() => ({
   supabase: { from: vi.fn() },
@@ -182,7 +182,7 @@ describe('Reports', () => {
     expect(screen.getByLabelText('Data Fim')).toBeTruthy()
   })
 
-  it('aplica início e fim do dia nos filtros de consulta', async () => {
+  it('usa início inclusivo e início do dia seguinte exclusivo nos filtros', async () => {
     const { builder, calls } = makeBuilder({ data: [reportRow] })
     mocks.supabase.from.mockImplementation(() => builder)
     render(<Reports />)
@@ -192,7 +192,7 @@ describe('Reports', () => {
     fireEvent.change(screen.getByLabelText('Data Fim'), {
       target: { value: '2026-11-26' },
     })
-    await waitFor(() => expect(calls.lte?.some((args) => args[1] === '2026-11-26T23:59:59'))
+    await waitFor(() => expect(calls.lt?.some((args) => args[1] === '2026-11-27T00:00:00'))
       .toBe(true))
     expect(calls.gte?.some((args) => args[1] === '2026-11-20')).toBe(true)
   })
@@ -214,14 +214,59 @@ describe('Reports', () => {
     })
     await waitFor(() => expect(builders.some(({ calls }) =>
       calls.gte?.some((args) => args[1] === '2026-11-20')
-      && calls.lte?.some((args) => args[1] === '2026-11-26T23:59:59'),
+      && calls.lt?.some((args) => args[1] === '2026-11-27T00:00:00'),
     )).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: 'Exportar Relatório' }))
-    await waitFor(() => expect(builders.length).toBeGreaterThan(1))
-    const tableFilters = builders.find(({ calls }) => calls.gte?.length && calls.lte?.length)?.calls
-    const exportFilters = builders.at(-1)?.calls
+    await waitFor(() => expect(builders.some(({ calls }) =>
+      calls.select?.some(([selection]) => String(selection).startsWith('created_at')),
+    )).toBe(true))
+    const tableFilters = builders.find(({ calls }) => calls.gte?.length && calls.lt?.length)?.calls
+    const exportFilters = builders.find(({ calls }) =>
+      calls.select?.some(([selection]) => String(selection).startsWith('created_at')),
+    )?.calls
     expect(exportFilters?.gte).toEqual(tableFilters?.gte)
-    expect(exportFilters?.lte).toEqual(tableFilters?.lte)
+    expect(exportFilters?.lt).toEqual(tableFilters?.lt)
+  })
+
+  it('ignora a resposta de uma consulta antiga quando os filtros mudam', async () => {
+    const staleResponse = deferred<{ data: typeof reportRow[]; error: null }>()
+    const latestRow = {
+      ...reportRow,
+      id: 'latest-history',
+      estoque: {
+        ...reportRow.estoque,
+        medicamentos: { nome: 'Resultado mais recente', dosagem: '20mg' },
+      },
+    }
+    let requestCount = 0
+    mocks.supabase.from.mockImplementation(() => {
+      requestCount += 1
+      const current = makeBuilder({
+        promise: requestCount === 1
+          ? staleResponse.promise
+          : Promise.resolve({ data: [latestRow], error: null }),
+      })
+      return current.builder
+    })
+
+    render(<Reports />)
+    await waitFor(() => expect(requestCount).toBe(1))
+    fireEvent.change(screen.getByLabelText('Data Fim'), {
+      target: { value: '2026-11-26' },
+    })
+    await waitFor(() => expect(screen.getByText('Resultado mais recente')).toBeTruthy())
+    await act(async () => {
+      staleResponse.resolve({
+        data: [{ ...reportRow, estoque: {
+          ...reportRow.estoque,
+          medicamentos: { nome: 'Resposta obsoleta', dosagem: '5mg' },
+        } }],
+        error: null,
+      })
+    })
+
+    expect(screen.getByText('Resultado mais recente')).toBeTruthy()
+    expect(screen.queryByText('Resposta obsoleta')).toBeNull()
   })
 
   it('exporta CSV com conteúdo e nome de arquivo esperados', async () => {

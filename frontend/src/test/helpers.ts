@@ -25,6 +25,7 @@ export const makeBuilder = <T>(options: BuilderOptions<T> = {}) => {
     or: (...args: unknown[]) => (record('or', args), builder),
     gte: (...args: unknown[]) => (record('gte', args), builder),
     lte: (...args: unknown[]) => (record('lte', args), builder),
+    lt: (...args: unknown[]) => (record('lt', args), builder),
     then: <TResult1 = BuilderResponse<T>, TResult2 = never>(
       onfulfilled?: ((value: BuilderResponse<T>) => TResult1 | PromiseLike<TResult1>) | null,
       onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,

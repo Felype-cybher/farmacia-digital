@@ -16,20 +16,28 @@ describe('reportUtils', () => {
   it('converte os filtros vazios e inclui o dia inteiro na data final', () => {
     expect(getReportFilterValues({ startDate: '', endDate: '' })).toEqual({
       startDate: null,
-      endDate: null,
+      endDateExclusive: null,
     })
     expect(getReportFilterValues({
       startDate: '2026-11-20',
       endDate: '2026-11-26',
     })).toEqual({
       startDate: '2026-11-20',
-      endDate: '2026-11-26T23:59:59',
+      endDateExclusive: '2026-11-27T00:00:00',
     })
   })
 
   it('escapa aspas e converte valores nulos em campo CSV vazio', () => {
     expect(csvField('Nome "Fictício"')).toBe('"Nome ""Fictício"""')
     expect(csvField(null)).toBe('""')
+  })
+
+  it('neutraliza valores CSV que poderiam ser interpretados como fórmulas', () => {
+    for (const prefix of ['=', '+', '-', '@']) {
+      expect(csvField(`${prefix}1+1`)).toBe(`"'${prefix}1+1"`)
+    }
+    expect(csvField('  =1+1')).toBe('"\'  =1+1"')
+    expect(csvField('texto seguro')).toBe('"texto seguro"')
   })
 
   it('formata datas brasileiras e usa fallback para data ausente', () => {

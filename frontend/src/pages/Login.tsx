@@ -87,7 +87,12 @@ function Login() {
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form
+              onSubmit={(event) => {
+                void handleSubmit(event)
+              }}
+              className="space-y-5"
+            >
               <div>
                 <label htmlFor="email" className="block text-sm font-medium text-slate-700 dark:text-slate-300">
                   E-mail
@@ -119,7 +124,7 @@ function Login() {
               </div>
 
               {errorMessage && (
-                <p className="rounded-2xl bg-red-50/80 px-4 py-2.5 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                <p role="alert" className="rounded-2xl bg-red-50/80 px-4 py-2.5 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-400">
                   {errorMessage}
                 </p>
               )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Home, Box, Activity, BarChart3, UserCircle, LogOut, Users,
   Menu, X, Bell, AlertTriangle, Clock, Check, Moon, Sun,
@@ -10,8 +10,6 @@ import { useTheme } from '../context/ThemeContext'
 import logo from '../assets/logo.png'
 import { APP_NAME, getUnitLabel } from '../lib/brand'
 
-// ─── Navegação ────────────────────────────────────────────────────────────────
-
 const navigation = [
   { label: 'Dashboard', path: '/app', icon: Home },
   { label: 'Estoque', path: '/app/inventory', icon: Box },
@@ -20,12 +18,9 @@ const navigation = [
   { label: 'Relatórios', path: '/app/reports', icon: BarChart3 },
 ]
 
-// ─── Tipos ────────────────────────────────────────────────────────────────────
-
 type AlertKind = 'critical' | 'expiring'
 
 interface NotificationItem {
-  // id único do alerta = estoque_id + kind (evita duplicatas entre os dois tipos)
   key: string
   estoqueId: string
   kind: AlertKind
@@ -36,228 +31,80 @@ interface NotificationItem {
   daysToExpiry: number | null
 }
 
-// ─── Componente ───────────────────────────────────────────────────────────────
+interface StockAlertRow {
+  id: string | number
+  quantidade: number
+  quantidade_minima: number
+  data_vencimento: string | null
+  medicamentos: { nome?: string | null } | null
+}
 
-function MainLayout() {
-  const { user, profile, signOut } = useAuth()
-  const location = useLocation()
-  const navigate = useNavigate()
-  const { isDark, toggleTheme } = useTheme()
+function expiryDays(date: string) {
+  return Math.ceil((new Date(date).getTime() - Date.now()) / 86400000)
+}
 
-  // Desloga e redireciona para a landing page
-  const handleSignOut = async () => {
-    await signOut()
-    navigate('/')
-  }
+function collectNotifications(rows: StockAlertRow[], readKeys: Set<string>): NotificationItem[] {
+  const items: NotificationItem[] = []
 
-  // ─── Drawer mobile ───────────────────────────────────────────────────────────
+  for (const item of rows) {
+    if (!item?.medicamentos) continue
+    const estoqueId = String(item.id)
+    const medicamentoNome = item.medicamentos.nome ?? ''
 
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const drawerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => { setDrawerOpen(false) }, [location.pathname])
-
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setDrawerOpen(false)
-        setNotifOpen(false)
-      }
-    }
-    document.addEventListener('keydown', handleKey)
-    return () => document.removeEventListener('keydown', handleKey)
-  }, [])
-
-  useEffect(() => {
-    document.body.style.overflow = drawerOpen ? 'hidden' : ''
-    return () => { document.body.style.overflow = '' }
-  }, [drawerOpen])
-
-  const handleBackdropClick = (e: React.MouseEvent) => {
-    if (drawerRef.current && !drawerRef.current.contains(e.target as Node)) {
-      setDrawerOpen(false)
-    }
-  }
-
-  const currentPage = navigation.find(n =>
-    n.path === '/app'
-      ? location.pathname === '/app' || location.pathname === '/app/'
-      : location.pathname.startsWith(n.path)
-  )
-  // ─── Notificações ────────────────────────────────────────────────────────────
-
-  const [notifications, setNotifications] = useState<NotificationItem[]>([])
-  const [notifOpen, setNotifOpen] = useState(false)
-  const [markingRead, setMarkingRead] = useState<string | null>(null)
-  const [markingAllRead, setMarkingAllRead] = useState(false)
-  const notifRef = useRef<HTMLDivElement>(null)
-
-  // Fecha dropdown ao clicar fora
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
-        setNotifOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
-  // Fecha dropdown ao navegar
-  useEffect(() => { setNotifOpen(false) }, [location.pathname])
-
-  const fetchNotifications = async () => {
-    if (!profile?.id_ubs || !user?.id) return
-
-    // Busca alertas já marcados como lidos pelo usuário atual
-    const { data: readData } = await supabase
-      .from('notificacoes_lidas')
-      .select('estoque_id, kind')
-      .eq('user_id', user.id)
-
-    const readKeys = new Set(
-      // Força String para garantir comparação correta independente do tipo do banco
-      (readData ?? []).map(r => `${String(r.estoque_id)}:${r.kind}`)
-    )
-
-    // Busca estoque ativo com dados do medicamento
-    const { data, error } = await supabase
-      .from('estoque')
-      .select('id, quantidade, quantidade_minima, data_vencimento, medicamentos(nome, ativo)')
-      .eq('id_ubs', profile.id_ubs)
-      .eq('medicamentos.ativo', true)
-
-    if (error) {
-      console.error('[fetchNotifications] Erro:', error.code, error.message)
-      return
-    }
-
-    // Filtra apenas itens com medicamento ativo
-    const activeItems = (data ?? []).filter(item => item.medicamentos !== null)
-
-    const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() + 30)
-
-    const items: NotificationItem[] = []
-
-    for (const item of activeItems) {
-      const med = item.medicamentos as unknown as { nome: string; ativo: boolean }
-
-      // Alerta de estoque crítico
-      if (item.quantidade <= item.quantidade_minima) {
-        // Força String para garantir que a chave bata com o readKeys
-        const key = `${String(item.id)}:critical`
-        if (!readKeys.has(key)) {
-          items.push({
-            key,
-            estoqueId: String(item.id),
-            kind: 'critical',
-            medicamentoNome: med.nome,
-            quantidade: item.quantidade,
-            quantidade_minima: item.quantidade_minima,
-            data_vencimento: item.data_vencimento,
-            daysToExpiry: null,
-          })
-        }
-      }
-
-      // Alerta de vencimento próximo
-      if (item.data_vencimento) {
-        const days = Math.ceil(
-          (new Date(item.data_vencimento).getTime() - Date.now()) / 86400000
-        )
-        if (days <= 30 && !readKeys.has(`${String(item.id)}:expiring`)) {
-          items.push({
-            key: `${String(item.id)}:expiring`,
-            estoqueId: String(item.id),
-            kind: 'expiring',
-            medicamentoNome: med.nome,
-            quantidade: item.quantidade,
-            quantidade_minima: item.quantidade_minima,
-            data_vencimento: item.data_vencimento,
-            daysToExpiry: days,
-          })
-        }
-      }
-    }
-
-    setNotifications(items)
-  }
-
-  // Atualiza ao montar e a cada navegação
- // Atualiza ao montar e a cada navegação
-useEffect(() => {
-  fetchNotifications().catch((erro) => {
-    console.error('Falha ao carregar as notificações.', erro)
-  })
-}, [profile?.id_ubs, user?.id, location.pathname])
-
-  const handleMarkRead = async (item: NotificationItem) => {
-    if (!user?.id) return
-    setMarkingRead(item.key)
-
-    try {
-      const { error } = await supabase.from('notificacoes_lidas').insert({
-        user_id: user.id,
-        estoque_id: item.estoqueId,
-        kind: item.kind,
+    if (item.quantidade <= item.quantidade_minima && !readKeys.has(`${estoqueId}:critical`)) {
+      items.push({
+        key: `${estoqueId}:critical`,
+        estoqueId,
+        kind: 'critical',
+        medicamentoNome,
+        quantidade: item.quantidade,
+        quantidade_minima: item.quantidade_minima,
+        data_vencimento: item.data_vencimento,
+        daysToExpiry: null,
       })
+    }
 
-      if (error) {
-        console.error('[handleMarkRead] Erro do Supabase:', error.code, error.message)
-      }
-
-      setNotifications(prev => prev.filter(n => n.key !== item.key))
-    } catch (err) {
-      console.error('[handleMarkRead] Exceção inesperada:', err)
-      setNotifications(prev => prev.filter(n => n.key !== item.key))
-    } finally {
-      setMarkingRead(null)
+    if (!item.data_vencimento) continue
+    const days = expiryDays(item.data_vencimento)
+    if (days <= 30 && !readKeys.has(`${estoqueId}:expiring`)) {
+      items.push({
+        key: `${estoqueId}:expiring`,
+        estoqueId,
+        kind: 'expiring',
+        medicamentoNome,
+        quantidade: item.quantidade,
+        quantidade_minima: item.quantidade_minima,
+        data_vencimento: item.data_vencimento,
+        daysToExpiry: days,
+      })
     }
   }
 
-  const handleMarkAllRead = async () => {
-    if (!user?.id || notifications.length === 0) return
-    setMarkingAllRead(true)
+  return items
+}
 
-    const rows = notifications.map(item => ({
-      user_id: user.id,
-      estoque_id: item.estoqueId,
-      kind: item.kind,
-    }))
+function expiryLabel(item: NotificationItem) {
+  if (item.kind === 'critical') return `Estoque Crítico: ${item.quantidade} un.`
+  const days = item.daysToExpiry ?? 0
+  if (days <= 0) return 'Lote vencido'
+  return `Vence em ${days} dia${days !== 1 ? 's' : ''}`
+}
 
-    try {
-      const { error } = await supabase.from('notificacoes_lidas').insert(rows)
-
-      if (error) {
-        console.error('[handleMarkAllRead] Erro do Supabase:', error.code, error.message)
-      }
-
-      setNotifications([])
-    } catch (err) {
-      console.error('[handleMarkAllRead] Exceção inesperada:', err)
-      setNotifications([])
-    } finally {
-      setMarkingAllRead(false)
-    }
-  }
-
-  const handleNotifItemClick = (_item: NotificationItem) => {
-    setNotifOpen(false)
-    navigate('/app/inventory')
-  }
-
-  const notificationCount = notifications.length
-
-  const unitLabel = getUnitLabel(profile?.id_ubs, {
-    profileLoading: Boolean(user && !profile),
-  })
-
-  // ─── Sidebar content ─────────────────────────────────────────────────────────
-
-  const SidebarContent = () => (
+function SidebarContent({
+  unitLabel,
+  profileName,
+  email,
+  onClose,
+  onSignOut,
+}: {
+  unitLabel: string
+  profileName: string | undefined
+  email: string | undefined
+  onClose: () => void
+  onSignOut: () => void
+}) {
+  return (
     <div className="flex h-full flex-col">
-      {/* Logo */}
       <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5 dark:border-slate-700">
         <div>
           <div className="flex items-center gap-3">
@@ -274,7 +121,7 @@ useEffect(() => {
         </div>
         <button
           type="button"
-          onClick={() => setDrawerOpen(false)}
+          onClick={onClose}
           className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-300 md:hidden"
           aria-label="Fechar menu"
         >
@@ -282,7 +129,6 @@ useEffect(() => {
         </button>
       </div>
 
-      {/* Navegação */}
       <nav className="flex-1 space-y-1 px-3 py-5">
         {navigation.map((item) => {
           const Icon = item.icon
@@ -305,7 +151,6 @@ useEffect(() => {
         })}
       </nav>
 
-      {/* Perfil + Sair */}
       <div className="border-t border-slate-100 px-4 py-4 dark:border-slate-700">
         <div className="flex items-center gap-3 rounded-2xl bg-slate-50 px-3 py-3 dark:bg-slate-700/60">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900/50 dark:text-blue-400">
@@ -313,13 +158,13 @@ useEffect(() => {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-              {profile?.full_name ?? user?.email}
+              {profileName}
             </p>
-            <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
+            <p className="truncate text-xs text-slate-500 dark:text-slate-400">{email}</p>
           </div>
           <button
             type="button"
-            onClick={handleSignOut}
+            onClick={onSignOut}
             title="Sair"
             className="shrink-0 rounded-xl p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/30 dark:hover:text-red-400"
             aria-label="Sair"
@@ -330,15 +175,43 @@ useEffect(() => {
       </div>
     </div>
   )
+}
 
-  // ─── Sino com dropdown (reutilizado em mobile e desktop) ─────────────────────
-
-  const BellButton = ({ size = 'md' }: { size?: 'sm' | 'md' }) => (
-    <div ref={notifRef} className="relative">
+function BellMenu({
+  size,
+  menuRef,
+  open,
+  onToggle,
+  notifications,
+  notificationCount,
+  markingRead,
+  markingAllRead,
+  notifError,
+  onMarkAllRead,
+  onItemClick,
+  onMarkRead,
+  onSeeAll,
+}: {
+  size: 'sm' | 'md'
+  menuRef: React.RefObject<HTMLDivElement | null>
+  open: boolean
+  onToggle: () => void
+  notifications: NotificationItem[]
+  notificationCount: number
+  markingRead: string | null
+  markingAllRead: boolean
+  notifError: string | null
+  onMarkAllRead: () => void
+  onItemClick: () => void
+  onMarkRead: (item: NotificationItem) => void
+  onSeeAll: () => void
+}) {
+  return (
+    <div ref={menuRef} className="relative">
       <button
         type="button"
         aria-label="Notificações"
-        onClick={() => setNotifOpen(prev => !prev)}
+        onClick={onToggle}
         className="relative rounded-xl p-2 text-slate-500 transition-all hover:bg-slate-100 hover:scale-110 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
       >
         <Bell className={size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'} />
@@ -354,10 +227,8 @@ useEffect(() => {
         )}
       </button>
 
-      {/* Dropdown */}
-      {notifOpen && (
+      {open && (
         <div className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800">
-          {/* Cabeçalho do dropdown */}
           <div className="border-b border-slate-100 px-4 py-3 dark:border-slate-700">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notificações</p>
@@ -370,7 +241,7 @@ useEffect(() => {
             {notificationCount > 0 && (
               <button
                 type="button"
-                onClick={handleMarkAllRead}
+                onClick={onMarkAllRead}
                 disabled={markingAllRead}
                 className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-green-200 hover:bg-green-50 hover:text-green-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300 dark:hover:border-green-700 dark:hover:bg-green-900/30 dark:hover:text-green-400"
               >
@@ -379,9 +250,13 @@ useEffect(() => {
             )}
           </div>
 
-          {/* Lista de alertas */}
           <div className="max-h-80 overflow-y-auto">
-            {notifications.length === 0 ? (
+            {notifError && (
+              <p role="alert" className="px-4 py-3 text-center text-sm text-red-600 dark:text-red-400">
+                {notifError}
+              </p>
+            )}
+            {!notifError && notifications.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
                 <Bell className="h-7 w-7 text-slate-200 dark:text-slate-600" />
                 <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
@@ -391,7 +266,7 @@ useEffect(() => {
                   Tudo certo com o estoque da UBS.
                 </p>
               </div>
-            ) : (
+            ) : notifications.length > 0 ? (
               <ul className="divide-y divide-slate-100 dark:divide-slate-700">
                 {notifications.map(item => (
                   <li
@@ -408,29 +283,23 @@ useEffect(() => {
 
                     <button
                       type="button"
-                      onClick={() => handleNotifItemClick(item)}
+                      onClick={onItemClick}
                       className="min-w-0 flex-1 text-left"
                     >
                       <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
                         {item.medicamentoNome}
                       </p>
-                      <p className={`mt-0.5 text-xs ${item.kind === 'critical' ? 'text-red-500' : 'text-orange-500'
-                        }`}>
-                        {item.kind === 'critical'
-                          ? `Estoque Crítico: ${item.quantidade} un.`
-                          : item.daysToExpiry !== null && item.daysToExpiry <= 0
-                            ? 'Lote vencido'
-                            : `Vence em ${item.daysToExpiry} dia${item.daysToExpiry !== 1 ? 's' : ''}`
-                        }
+                      <p className={`mt-0.5 text-xs ${item.kind === 'critical' ? 'text-red-500' : 'text-orange-500'}`}>
+                        {expiryLabel(item)}
                       </p>
                     </button>
 
                     <button
                       type="button"
                       title="Marcar como lida"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleMarkRead(item)
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onMarkRead(item)
                       }}
                       disabled={markingRead === item.key || markingAllRead}
                       className="shrink-0 rounded-full border border-slate-200 bg-slate-100 p-1.5 text-slate-500 transition hover:border-green-200 hover:bg-green-100 hover:text-green-600 disabled:opacity-40 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-400 dark:hover:border-green-700 dark:hover:bg-green-900/30 dark:hover:text-green-400"
@@ -441,14 +310,14 @@ useEffect(() => {
                   </li>
                 ))}
               </ul>
-            )}
+            ) : null}
           </div>
 
           {notifications.length > 0 && (
             <div className="border-t border-slate-100 px-4 py-2.5 dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => { setNotifOpen(false); navigate('/app/inventory') }}
+                onClick={onSeeAll}
                 className="text-xs font-medium text-blue-600 transition hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
               >
                 Ver todos no Estoque →
@@ -459,39 +328,225 @@ useEffect(() => {
       )}
     </div>
   )
+}
 
-  // ─── Render ──────────────────────────────────────────────────────────────────
+function MainLayout() {
+  const { user, profile, signOut } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { isDark, toggleTheme } = useTheme()
+
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [markingRead, setMarkingRead] = useState<string | null>(null)
+  const [markingAllRead, setMarkingAllRead] = useState(false)
+  const [signOutError, setSignOutError] = useState<string | null>(null)
+  const [notifError, setNotifError] = useState<string | null>(null)
+  const [trackedPath, setTrackedPath] = useState(location.pathname)
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const notifRef = useRef<HTMLDivElement>(null)
+  const mobileNotifRef = useRef<HTMLDivElement>(null)
+  const notificationsRequestId = useRef(0)
+
+  if (trackedPath !== location.pathname) {
+    setTrackedPath(location.pathname)
+    setDrawerOpen(false)
+    setNotifOpen(false)
+  }
+
+  const handleSignOut = useCallback(async () => {
+    setSignOutError(null)
+    try {
+      await signOut()
+      navigate('/')
+    } catch (error) {
+      console.error('Falha ao sair:', error)
+      setSignOutError('Não foi possível encerrar a sessão.')
+    }
+  }, [navigate, signOut])
+
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+  const toggleNotifications = useCallback(() => setNotifOpen(prev => !prev), [])
+  const openInventory = useCallback(() => {
+    setNotifOpen(false)
+    navigate('/app/inventory')
+  }, [navigate])
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setDrawerOpen(false)
+      setNotifOpen(false)
+    }
+    document.addEventListener('keydown', handleKey)
+    return () => document.removeEventListener('keydown', handleKey)
+  }, [])
+
+  useEffect(() => {
+    document.body.style.overflow = drawerOpen ? 'hidden' : ''
+    return () => { document.body.style.overflow = '' }
+  }, [drawerOpen])
+
+  useEffect(() => {
+    const handleClick = (event: MouseEvent) => {
+      const target = event.target as Node
+      const insideDesktop = notifRef.current?.contains(target)
+      const insideMobile = mobileNotifRef.current?.contains(target)
+      if (!insideDesktop && !insideMobile) setNotifOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [])
+
+  const fetchNotifications = useCallback(async () => {
+    const requestId = ++notificationsRequestId.current
+    const idUbs = profile?.id_ubs
+    const userId = user?.id
+    if (!idUbs || !userId) {
+      setNotifications([])
+      setNotifError(null)
+      return
+    }
+
+    try {
+      const { data: readData, error: readError } = await supabase
+        .from('notificacoes_lidas')
+        .select('estoque_id, kind')
+        .eq('user_id', userId)
+
+      if (requestId !== notificationsRequestId.current) return
+      if (readError) throw readError
+
+      const readKeys = new Set(
+        (readData ?? []).map(row => `${String(row.estoque_id)}:${row.kind}`),
+      )
+
+      const { data, error } = await supabase
+        .from('estoque')
+        .select('id, quantidade, quantidade_minima, data_vencimento, medicamentos(nome, ativo)')
+        .eq('id_ubs', idUbs)
+        .eq('medicamentos.ativo', true)
+
+      if (requestId !== notificationsRequestId.current) return
+      if (error) throw error
+
+      setNotifications(collectNotifications((data ?? []) as StockAlertRow[], readKeys))
+      setNotifError(null)
+    } catch (error) {
+      if (requestId !== notificationsRequestId.current) return
+      console.error('Falha ao carregar as notificações.', error)
+      setNotifications([])
+      setNotifError('Não foi possível carregar as notificações.')
+    }
+  }, [profile?.id_ubs, user?.id])
+
+  useEffect(() => {
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void fetchNotifications()
+    })
+    return () => {
+      cancelled = true
+      notificationsRequestId.current += 1
+    }
+  }, [fetchNotifications])
+
+  const handleMarkRead = async (item: NotificationItem) => {
+    if (!user?.id || markingAllRead) return
+    setMarkingRead(item.key)
+    setNotifError(null)
+
+    try {
+      const { error } = await supabase.from('notificacoes_lidas').insert({
+        user_id: user.id,
+        estoque_id: item.estoqueId,
+        kind: item.kind,
+      })
+      if (error) throw error
+      setNotifications(prev => prev.filter(entry => entry.key !== item.key))
+    } catch (error) {
+      console.error('Falha ao marcar a notificação como lida.', error)
+      setNotifError('Não foi possível marcar a notificação como lida.')
+    } finally {
+      setMarkingRead(null)
+    }
+  }
+
+  const handleMarkAllRead = async () => {
+    if (!user?.id || notifications.length === 0 || markingAllRead) return
+    setMarkingAllRead(true)
+    setNotifError(null)
+
+    try {
+      const rows = notifications.map(item => ({
+        user_id: user.id,
+        estoque_id: item.estoqueId,
+        kind: item.kind,
+      }))
+      const { error } = await supabase.from('notificacoes_lidas').insert(rows)
+      if (error) throw error
+      setNotifications([])
+    } catch (error) {
+      console.error('Falha ao marcar as notificações como lidas.', error)
+      setNotifError('Não foi possível marcar as notificações como lidas.')
+    } finally {
+      setMarkingAllRead(false)
+    }
+  }
+
+  const requestSignOut = () => { void handleSignOut() }
+  const requestMarkAll = () => { void handleMarkAllRead() }
+  const requestMarkRead = (item: NotificationItem) => { void handleMarkRead(item) }
+
+  const notificationCount = notifications.length
+  const unitLabel = getUnitLabel(profile?.id_ubs, {
+    profileLoading: Boolean(user && !profile),
+  })
+  const profileName = profile?.full_name ?? user?.email
+  const sidebarProps = {
+    unitLabel,
+    profileName,
+    email: user?.email,
+    onClose: closeDrawer,
+    onSignOut: requestSignOut,
+  }
+
+  const handleBackdropClick = (event: React.MouseEvent) => {
+    if (drawerRef.current && !drawerRef.current.contains(event.target as Node)) {
+      setDrawerOpen(false)
+    }
+  }
+
+  const currentPage = navigation.find(item =>
+    item.path === '/app'
+      ? location.pathname === '/app' || location.pathname === '/app/'
+      : location.pathname.startsWith(item.path)
+  )
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
       <div className="flex min-h-screen">
-
-        {/* ── Sidebar desktop (md+) ── */}
         <aside className="hidden md:flex md:w-64 md:shrink-0 md:flex-col bg-white border-r border-slate-100 shadow-sm dark:bg-slate-800 dark:border-slate-700">
-          <SidebarContent />
+          <SidebarContent {...sidebarProps} />
         </aside>
 
-        {/* ── Drawer mobile + backdrop ── */}
         {drawerOpen && (
           <div
             className="fixed inset-0 z-40 flex md:hidden"
             onClick={handleBackdropClick}
-            aria-hidden="true"
           >
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity" />
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity" aria-hidden="true" />
             <div
               ref={drawerRef}
               className="relative z-50 flex w-72 flex-col bg-white shadow-2xl animate-in slide-in-from-left duration-200 dark:bg-slate-800"
             >
-              <SidebarContent />
+              <SidebarContent {...sidebarProps} />
             </div>
           </div>
         )}
 
-        {/* ── Área principal ── */}
         <div className="flex min-w-0 flex-1 flex-col">
-
-          {/* Header fixo mobile */}
           <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-100 bg-white/90 px-4 py-3 backdrop-blur-md md:hidden dark:border-slate-700 dark:bg-slate-800/90">
             <button
               type="button"
@@ -513,10 +568,24 @@ useEffect(() => {
               >
                 {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
-              <BellButton size="sm" />
+              <BellMenu
+                size="sm"
+                menuRef={mobileNotifRef}
+                open={notifOpen}
+                onToggle={toggleNotifications}
+                notifications={notifications}
+                notificationCount={notificationCount}
+                markingRead={markingRead}
+                markingAllRead={markingAllRead}
+                notifError={notifError}
+                onMarkAllRead={requestMarkAll}
+                onItemClick={openInventory}
+                onMarkRead={requestMarkRead}
+                onSeeAll={openInventory}
+              />
               <button
                 type="button"
-                onClick={handleSignOut}
+                onClick={requestSignOut}
                 className="rounded-xl p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/30 dark:hover:text-red-400"
                 aria-label="Sair"
               >
@@ -525,7 +594,6 @@ useEffect(() => {
             </div>
           </header>
 
-          {/* Header desktop */}
           <header className="hidden md:flex items-center justify-between border-b border-slate-100 bg-white px-8 py-4 dark:border-slate-700 dark:bg-slate-800">
             <div>
               <p className="text-xs font-medium uppercase tracking-[0.25em] text-blue-500 dark:text-blue-400">
@@ -544,16 +612,34 @@ useEffect(() => {
               >
                 {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
               </button>
-              <BellButton size="md" />
+              <BellMenu
+                size="md"
+                menuRef={notifRef}
+                open={notifOpen}
+                onToggle={toggleNotifications}
+                notifications={notifications}
+                notificationCount={notificationCount}
+                markingRead={markingRead}
+                markingAllRead={markingAllRead}
+                notifError={notifError}
+                onMarkAllRead={requestMarkAll}
+                onItemClick={openInventory}
+                onMarkRead={requestMarkRead}
+                onSeeAll={openInventory}
+              />
               <div className="flex items-center gap-2">
                 <UserCircle className="h-4 w-4 text-blue-500 dark:text-blue-400" />
-                <span>{profile?.full_name ?? user?.email}</span>
+                <span>{profileName}</span>
               </div>
             </div>
           </header>
 
-          {/* Conteúdo das páginas */}
           <main className="flex-1 overflow-auto p-4 md:p-8">
+            {signOutError && (
+              <p role="alert" className="mb-4 rounded-2xl bg-red-50 px-4 py-2.5 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                {signOutError}
+              </p>
+            )}
             <Outlet />
           </main>
         </div>

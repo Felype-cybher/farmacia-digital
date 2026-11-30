@@ -264,14 +264,21 @@ describe('PublicConsulta', () => {
   })
 
   it('limpa o carregamento se a consulta for rejeitada após desmontar', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     let rejectQuery!: (reason: Error) => void
     const pending = new Promise((_, reject) => { rejectQuery = reject })
     mocks.supabase.from.mockReturnValue(makeBuilder({ promise: pending as Promise<never> }).builder)
     const view = render(<PublicConsulta />)
+
     view.unmount()
+
     await act(async () => {
       rejectQuery(new Error('cancelada'))
       await Promise.resolve()
     })
+
+    expect(consoleSpy).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+    consoleSpy.mockRestore()
   })
 })

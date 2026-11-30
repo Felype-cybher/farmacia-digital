@@ -79,14 +79,16 @@ function Dashboard() {
 
     const idUbs = profile?.id_ubs
     if (idUbs == null || idUbs === '') {
-      setStock([])
-      setRecentMovements([])
-      setFetchError(
-        profile
-          ? 'Seu perfil não possui unidade (id_ubs) vinculada. Verifique a tabela profiles no Supabase.'
-          : null,
-      )
-      setLoading(false)
+      queueMicrotask(() => {
+        setStock([])
+        setRecentMovements([])
+        setFetchError(
+          profile
+            ? 'Seu perfil não possui unidade (id_ubs) vinculada. Verifique a tabela profiles no Supabase.'
+            : null,
+        )
+        setLoading(false)
+      })
       return
     }
 
@@ -133,7 +135,7 @@ function Dashboard() {
       }
     }
 
-    loadDashboardData()
+    void loadDashboardData()
     return () => { cancelled = true }
   }, [user, profile, profile?.id_ubs, inventoryReloadKey])
 
@@ -203,7 +205,7 @@ function Dashboard() {
       renderRow: (item: StockItem) => {
         const daysLeft = item.data_vencimento
           ? Math.ceil(
-              (new Date(item.data_vencimento).getTime() - Date.now()) /
+              (new Date(item.data_vencimento).getTime() - new Date().getTime()) /
                 (1000 * 60 * 60 * 24)
             )
           : null

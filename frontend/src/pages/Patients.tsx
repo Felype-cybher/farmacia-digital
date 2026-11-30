@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { Search, X, User, Clock, Pill } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
@@ -41,7 +41,7 @@ function Patients() {
   }
 
   // Buscar histórico de pacientes ao digitar — filtro no banco (LGPD)
-  const searchPatients = async (query: string) => {
+  const searchPatients = useCallback(async (query: string) => {
     const requestId = ++searchRequestId.current
     if (!profile?.id_ubs || !query.trim()) {
       setPatientHistory([])
@@ -108,15 +108,15 @@ function Patients() {
     } finally {
       if (requestId === searchRequestId.current) setIsSearching(false)
     }
-  }
+  }, [profile?.id_ubs])
 
   useEffect(() => {
     const debounce = setTimeout(() => {
-      searchPatients(searchQuery)
+      void searchPatients(searchQuery)
     }, 300)
 
     return () => clearTimeout(debounce)
-  }, [searchQuery, profile?.id_ubs])
+  }, [searchQuery, profile?.id_ubs, searchPatients])
 
   // Formatar data
   const formatDate = (dateStr: string) => {
@@ -161,6 +161,7 @@ function Patients() {
                 {searchQuery && (
                   <button
                     type="button"
+                    aria-label="Limpar busca"
                     onClick={() => {
                       setSearchQuery('')
                       setPatientHistory([])

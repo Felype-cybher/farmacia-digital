@@ -14,13 +14,15 @@ import PublicConsulta from './pages/PublicConsulta'
 
 // Rota protegida — redireciona para / (landing) se não autenticado
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+  const { user, sessionReady } = useAuth()
+  if (!sessionReady) return null
   return user ? <>{children}</> : <Navigate to="/" replace />
 }
 
 // Rota de login — redireciona para /app se já autenticado
 function GuestRoute({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+  const { user, sessionReady } = useAuth()
+  if (!sessionReady) return null
   return user ? <Navigate to="/app" replace /> : <>{children}</>
 }
 

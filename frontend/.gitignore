@@ -33,6 +33,7 @@ dist-ssr
 # Relatórios gerados de cobertura e análise local
 coverage
 .scannerwork
+sonar-project.properties
 
 # Playwright
 /test-results/

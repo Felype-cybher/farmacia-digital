@@ -288,6 +288,22 @@ function Transactions() {
     event.preventDefault();
     if (!idUbs) return;
 
+    const medicationId = Number(formData.medicamento_id);
+    const medicationIsAvailable = catalog.some(
+      (medication) =>
+        String(medication.id) === String(formData.medicamento_id),
+    );
+
+    if (
+      !Number.isSafeInteger(medicationId) ||
+      medicationId <= 0 ||
+      !medicationIsAvailable
+    ) {
+      toast.error("Selecione um medicamento válido.");
+      searchButtonRef.current?.focus();
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -304,7 +320,7 @@ function Transactions() {
       );
 
       const params = {
-        p_medicamento_id: Number(formData.medicamento_id),
+        p_medicamento_id: medicationId,
         p_ubs_id: Number(idUbs),
         p_tipo: formData.tipo,
         p_quantidade: Number(formData.quantidade),
@@ -466,7 +482,6 @@ function Transactions() {
                   <span className="hidden sm:inline">Buscar</span>
                 </button>
               </div>
-              <input type="hidden" value={formData.medicamento_id} required />
             </div>
 
             <div>

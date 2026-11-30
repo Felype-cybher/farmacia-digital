@@ -18,33 +18,39 @@ export const makeBuilder = <T>(options: BuilderOptions<T> = {}) => {
     calls[method] ??= []
     calls[method].push(args)
   }
-  const builder: Record<string, unknown> & PromiseLike<BuilderResponse<T>> = {
-    select: (...args: unknown[]) => (record('select', args), builder),
-    eq: (...args: unknown[]) => (record('eq', args), builder),
-    order: (...args: unknown[]) => (record('order', args), builder),
-    limit: (...args: unknown[]) => (record('limit', args), builder),
-    not: (...args: unknown[]) => (record('not', args), builder),
-    or: (...args: unknown[]) => (record('or', args), builder),
-    gte: (...args: unknown[]) => (record('gte', args), builder),
-    lte: (...args: unknown[]) => (record('lte', args), builder),
-    lt: (...args: unknown[]) => (record('lt', args), builder),
-    then: <TResult1 = BuilderResponse<T>, TResult2 = never>(
-      onfulfilled?: ((value: BuilderResponse<T>) => TResult1 | PromiseLike<TResult1>) | null,
-      onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
-    ): PromiseLike<TResult1 | TResult2> => {
-      const response = options.promise
-        ?? (options.reject
-          ? Promise.reject(options.reject())
-          : Promise.resolve({
-              data: options.data ?? null,
-              error: options.error ?? null,
-              count: options.count,
-            }))
-      return response.then(onfulfilled ?? undefined, onrejected ?? undefined)
-    },
+
+  const getResponse = () => options.promise
+    ?? (options.reject
+      ? Promise.reject(options.reject())
+      : Promise.resolve({
+          data: options.data ?? null,
+          error: options.error ?? null,
+          count: options.count,
+        }))
+
+  const target = {
+    select: (...args: unknown[]) => (record('select', args), proxy),
+    eq: (...args: unknown[]) => (record('eq', args), proxy),
+    order: (...args: unknown[]) => (record('order', args), proxy),
+    limit: (...args: unknown[]) => (record('limit', args), proxy),
+    not: (...args: unknown[]) => (record('not', args), proxy),
+    or: (...args: unknown[]) => (record('or', args), proxy),
+    gte: (...args: unknown[]) => (record('gte', args), proxy),
+    lte: (...args: unknown[]) => (record('lte', args), proxy),
+    lt: (...args: unknown[]) => (record('lt', args), proxy),
   }
 
-  return { builder, calls }
+  const proxy = new Proxy(target, {
+    get(t, prop, receiver) {
+      if (prop === 'then') {
+        const response = getResponse()
+        return response.then.bind(response)
+      }
+      return Reflect.get(t, prop, receiver)
+    },
+  }) as unknown as Record<string, unknown> & PromiseLike<BuilderResponse<T>>
+
+  return { builder: proxy, calls }
 }
 
 export const deferred = <T>() => {
